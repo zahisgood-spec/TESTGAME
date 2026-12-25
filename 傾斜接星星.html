@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <title>傾斜接星星</title>
-<meta name="claude:search" content="手機體感小遊戲。左右傾斜手機移動籃子，接住星星、避開隕石；沒有感應器時可用手指拖曳。深藍夜空風格的接物遊戲。">
+<meta name="claude:search" content="手機體感小遊戲。電腦顯示畫面、手機當搖桿，左右傾斜手機移動籃子，接住星星、避開隕石；沒有感應器時可用手指拖曳。深藍夜空風格的接物遊戲。">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
 <style>
 :root{box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
@@ -14,14 +14,20 @@ canvas{width:100%;height:100%;display:block;touch-action:none}
 h1{margin:0;font-size:2.4rem;color:#ffd84a}
 p{margin:0;line-height:1.7;max-width:20em}
 button{font:700 1.2rem system-ui;padding:14px 38px;border:0;border-radius:40px;background:#ffd84a;color:#14204a}
+#qr img{border-radius:8px}
 </style>
 </head>
 <body>
+<script src="https://cdn.jsdelivr.net/npm/peerjs@1.5.4/dist/peerjs.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/qrcode-generator@1.4.4/qrcode.js"></script>
 <canvas id="c"></canvas>
 <div id="menu">
   <h1 id="title">傾斜接星星</h1>
   <p id="msg">左右傾斜手機移動籃子。接星星得分，碰到隕石扣一條命。</p>
   <button id="go">開始遊戲</button>
+  <button id="pad" hidden>啟動體感搖桿</button>
+  <div id="qr"></div>
+  <p id="link">正在產生 QR code…</p>
   <p id="note"></p>
 </div>
 <script>
@@ -36,34 +42,82 @@ function tilt(e){
   const a=screen.orientation?screen.orientation.angle:(window.orientation||0);
   let t=e.gamma;
   if(a===90)t=e.beta; else if(a===270||a===-90)t=-e.beta;
-  target=W/2+Math.max(-1,Math.min(1,t/25))*W/2;
+  tx=Math.max(-1,Math.min(1,t/25));
+  if(padMode){send({x:Math.round(tx*100)/100});$('title').textContent=tx<-.15?'◀':tx>.15?'▶':'●'}
+  else target=W/2+tx*W/2;
 }
-function drag(e){if(run)target=e.clientX}
+function drag(e){if(run&&!padMode){target=e.clientX;usePad=false}}
 cv.addEventListener('pointerdown',drag);cv.addEventListener('pointermove',drag);
-async function sensor(){
-  try{
-    if(window.claude&&claude.use){
-      const p=await claude.use('permissions');
-      if(p)await p.request(['motion']);
-    }
-  }catch(e){}
+let room=null,padMode=false,usePad=false,tx=0,goN=0,seen={};
+let conn=null,sent='';
+const hostId=location.hash.slice(1);
+function send(o){
+  if(!conn||!conn.open)return;
+  if(o.role==='screen'){const k=JSON.stringify(o);if(k===sent)return;sent=k}
+  conn.send(o);
 }
-let ready=false;sensor().finally(()=>ready=true);
-$('go').onclick=async()=>{
+function connect(){
+  if(!window.Peer||!window.qrcode){$('link').textContent='連線元件載入失敗，只能單機玩。';return}
+  if(!/^https?:/.test(location.protocol)){$('link').textContent='請先把這個檔案放到 HTTPS 網站上，手機才能掃碼連線。';return}
+  const peer=new Peer();
+  peer.on('error',()=>$('link').textContent='連線失敗，請兩邊重新整理再掃一次。');
+  if(hostId){
+    padMode=true;$('go').hidden=true;$('pad').hidden=false;$('pad').textContent='啟動體感搖桿';
+    $('msg').textContent='按下面按鈕，再左右傾斜手機。';$('link').textContent='連線中…';
+    peer.on('open',()=>{
+      conn=peer.connect(hostId);
+      conn.on('open',()=>$('link').textContent='已連上電腦');
+      conn.on('data',d=>$('msg').textContent=d.run?'分數 '+d.score+'　生命 '+d.lives:'按「開始」開始遊戲');
+      conn.on('close',()=>$('link').textContent='連線中斷，請重新掃碼。');
+    });
+    return;
+  }
+  peer.on('open',id=>{
+    const q=qrcode(0,'M');q.addData(location.href.split('#')[0]+'#'+id);q.make();
+    $('qr').innerHTML=q.createImgTag(5,12);
+    $('link').textContent='用手機相機掃描就能當搖桿';
+  });
+  peer.on('connection',k=>{
+    conn=k;let old=0;
+    k.on('open',()=>{usePad=true;$('qr').hidden=true;$('link').textContent='手機搖桿已連線'});
+    k.on('data',d=>{
+      const v=Number(d.x);if(Number.isFinite(v))tx=Math.max(-1,Math.min(1,v));
+      const n=Number(d.go)||0;if(n>old&&!run)start();old=Math.max(old,n);
+    });
+    k.on('close',()=>{usePad=false;$('qr').hidden=false;$('link').textContent='手機斷線了，請重新掃碼。'});
+  });
+}
+connect();
+async function motion(){
   try{
     const D=window.DeviceOrientationEvent;
     if(D&&D.requestPermission)await D.requestPermission();
   }catch(e){}
   addEventListener('deviceorientation',tilt);
+}
+$('pad').onclick=async()=>{
+  padMode=true;run=false;await motion();
+  $('pad').hidden=true;$('go').hidden=false;$('go').textContent='開始／再玩一次';
+  $('title').textContent='●';$('msg').textContent='左右傾斜手機控制籃子';
+  send({role:'pad',go:goN,x:0});
+  setTimeout(()=>{if(!tilted)$('note').textContent='偵測不到傾斜感應，請改用手機的 Safari 或 Chrome 開啟。'},1500);
+};
+$('go').onclick=async()=>{
+  if(padMode){send({go:++goN});return}
+  await motion();start();
+};
+function start(){
   $('menu').hidden=true;
   items=[];score=0;lives=3;spawn=0;x=target=W/2;run=true;last=performance.now();
-  setTimeout(()=>{if(!tilted)$('note').textContent='偵測不到傾斜感應，可以用手指左右拖曳。用手機的 Safari 或 Chrome 開啟連結才支援體感。'},1200);
+  setTimeout(()=>{if(!tilted)$('note').textContent='偵測不到傾斜感應，可以用手指左右拖曳。'},1200);
   requestAnimationFrame(loop);
 };
 function emoji(ch,px,py,s){g.font=s+'px system-ui';g.textAlign='center';g.textBaseline='middle';g.fillStyle='#fff';g.fillText(ch,px,py)}
 function loop(t){
   if(!run)return;
   const dt=Math.min((t-last)/1000,.05);last=t;
+  if(usePad)target=W/2+tx*(W/2-30);
+  send({role:'screen',run:true,score,lives});
   x+=(target-x)*Math.min(1,dt*12);
   spawn-=dt;
   if(spawn<=0){spawn=Math.max(.3,.9-score*.012);items.push({x:24+Math.random()*(W-48),y:-30,v:H*(.28+Math.random()*.15+score*.006),bad:Math.random()<.3})}
@@ -83,7 +137,7 @@ function loop(t){
   g.textAlign='right';g.fillText('❤️'.repeat(Math.max(0,lives)),W-16,30);
   if(!tilted&&score<3){g.font='14px system-ui';g.textAlign='center';g.fillText('沒反應？用手指拖曳籃子',W/2,60)}
   if(lives<=0){
-    run=false;best=Math.max(best,score);
+    run=false;send({role:'screen',run:false,score,lives:0});best=Math.max(best,score);
     try{localStorage.setItem('best',best)}catch(e){}
     $('title').textContent='得分 '+score;$('msg').textContent='最高紀錄 '+best;$('go').textContent='再玩一次';$('menu').hidden=false;
     return;
