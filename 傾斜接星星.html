@@ -43,7 +43,7 @@ function tilt(e){
   let t=e.gamma;
   if(a===90)t=e.beta; else if(a===270||a===-90)t=-e.beta;
   tx=Math.max(-1,Math.min(1,t/25));
-  if(padMode){send({x:Math.round(tx*100)/100});$('title').textContent=tx<-.15?'◀':tx>.15?'▶':'●'}
+  if(padMode){send({x:Math.round(tx*100)/100});$('title').textContent=tx<-.15?'◀':tx>.15?'▶':'●';$('note').textContent='傾斜 '+Math.round(tx*100)+(conn&&conn.open?'（傳送中）':'（尚未連上電腦）')}
   else target=W/2+tx*W/2;
 }
 function drag(e){if(run&&!padMode){target=e.clientX;usePad=false}}
@@ -81,7 +81,7 @@ function connect(){
     conn=k;let old=0;
     k.on('open',()=>{usePad=true;$('qr').hidden=true;$('link').textContent='手機搖桿已連線'});
     k.on('data',d=>{
-      const v=Number(d.x);if(Number.isFinite(v))tx=Math.max(-1,Math.min(1,v));
+      const v=Number(d.x);if(Number.isFinite(v)){tx=Math.max(-1,Math.min(1,v));usePad=true}
       const n=Number(d.go)||0;if(n>old&&!run)start();old=Math.max(old,n);
     });
     k.on('close',()=>{usePad=false;$('qr').hidden=false;$('link').textContent='手機斷線了，請重新掃碼。'});
